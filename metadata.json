@@ -1,0 +1,5 @@
+{
+  "name": "GeoMarket Scout",
+  "description": "Uma ferramenta inteligente que utiliza o Google Gemini e Google Maps Grounding para analisar segmentos comerciais por região, visualizar resultados e gerar relatórios de contato.",
+  "requestFramePermissions": []
+}
