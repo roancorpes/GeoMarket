@@ -14,8 +14,9 @@ const SearchForm: React.FC<SearchFormProps> = ({ onSearch, isLoading }) => {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (city && neighborhood && segment) {
-      onSearch({ city, neighborhood, segment });
+    // Neighborhood is now optional
+    if (city && segment) {
+      onSearch({ city, neighborhood: neighborhood.trim(), segment });
     }
   };
 
@@ -43,22 +44,21 @@ const SearchForm: React.FC<SearchFormProps> = ({ onSearch, isLoading }) => {
         </div>
 
         <div className="relative">
-          <label className="block text-xs font-medium text-gray-500 mb-1 ml-1">Bairro</label>
+          <label className="block text-xs font-medium text-gray-500 mb-1 ml-1">Bairro (Opcional)</label>
           <div className="relative">
             <MapPin className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
             <input
               type="text"
-              placeholder="Ex: Pinheiros"
+              placeholder="Deixe em branco para toda a cidade"
               className="w-full pl-10 pr-4 py-2.5 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none transition-all"
               value={neighborhood}
               onChange={(e) => setNeighborhood(e.target.value)}
-              required
             />
           </div>
         </div>
 
         <div className="relative">
-          <label className="block text-xs font-medium text-gray-500 mb-1 ml-1">Seguimento</label>
+          <label className="block text-xs font-medium text-gray-500 mb-1 ml-1">Segmento</label>
           <div className="relative">
             <Store className="absolute left-3 top-3 w-5 h-5 text-gray-400" />
             <input
@@ -75,7 +75,7 @@ const SearchForm: React.FC<SearchFormProps> = ({ onSearch, isLoading }) => {
         <div className="md:col-span-3 mt-2">
           <button
             type="submit"
-            disabled={isLoading || !city || !neighborhood || !segment}
+            disabled={isLoading || !city || !segment}
             className={`w-full py-3 rounded-lg font-semibold text-white shadow-md transition-all flex items-center justify-center gap-2
               ${isLoading 
                 ? 'bg-indigo-400 cursor-not-allowed' 
@@ -85,10 +85,10 @@ const SearchForm: React.FC<SearchFormProps> = ({ onSearch, isLoading }) => {
             {isLoading ? (
               <>
                 <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin"></div>
-                Analisando Mapa...
+                Analisando {neighborhood ? `o bairro ${neighborhood}` : 'toda a cidade'}...
               </>
             ) : (
-              'Buscar no Google Maps'
+              `Buscar ${segment} em ${city}${neighborhood ? ` (${neighborhood})` : ' (Toda a Cidade)'}`
             )}
           </button>
         </div>

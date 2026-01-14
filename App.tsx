@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { Map, AlertCircle } from 'lucide-react';
+import { Map as MapIcon, AlertCircle, LayoutGrid, MapPin } from 'lucide-react';
 import SearchForm from './components/SearchForm';
 import ResultsGrid from './components/ResultsGrid';
 import ReportTable from './components/ReportTable';
+import MapView from './components/MapView';
 import { AppStatus, BusinessLocation, BusinessReportItem, SearchParams } from './types';
 import { searchBusinessesOnMap, generateDetailedReport } from './services/geminiService';
 
@@ -12,11 +13,12 @@ const App: React.FC = () => {
   const [searchSummary, setSearchSummary] = useState<string>("");
   const [reportData, setReportData] = useState<BusinessReportItem[]>([]);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [viewType, setViewType] = useState<'grid' | 'map'>('grid');
 
   const handleSearch = async (params: SearchParams) => {
     setStatus(AppStatus.SEARCHING);
     setErrorMsg(null);
-    setReportData([]); // Clear previous report
+    setReportData([]);
     setSearchSummary(""); 
     setLocations([]);
     
@@ -32,7 +34,6 @@ const App: React.FC = () => {
     }
   };
 
-  // Modified to accept specific list (allows generating report for just Top 20 or Rest)
   const handleGenerateReport = async (locationsToReport: BusinessLocation[]) => {
     if (locationsToReport.length === 0) return;
 
@@ -44,7 +45,7 @@ const App: React.FC = () => {
     } catch (err: any) {
       console.error(err);
       setErrorMsg("Erro ao gerar o relatório detalhado.");
-      setStatus(AppStatus.RESULTS_READY); // Revert status so user can try again
+      setStatus(AppStatus.RESULTS_READY);
     }
   };
 
@@ -52,13 +53,15 @@ const App: React.FC = () => {
     <div className="min-h-screen pb-12">
       {/* Header */}
       <header className="bg-indigo-700 text-white shadow-lg sticky top-0 z-50">
-        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center gap-3">
-          <div className="p-2 bg-white/10 rounded-lg backdrop-blur-sm">
-            <Map className="w-6 h-6" />
-          </div>
-          <div>
-            <h1 className="text-xl font-bold tracking-tight">GeoMarket Scout</h1>
-            <p className="text-xs text-indigo-200">Pesquisa de Mercado via Google Maps & IA</p>
+        <div className="max-w-6xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-white/10 rounded-lg backdrop-blur-sm">
+              <MapIcon className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-xl font-bold tracking-tight">GeoMarket Scout</h1>
+              <p className="text-xs text-indigo-200">Pesquisa de Mercado via Google Maps & IA</p>
+            </div>
           </div>
         </div>
       </header>
@@ -92,12 +95,39 @@ const App: React.FC = () => {
 
         {/* Results Area */}
         {(status === AppStatus.RESULTS_READY || status === AppStatus.GENERATING_REPORT || status === AppStatus.REPORT_READY) && (
-          <ResultsGrid 
-            locations={locations} 
-            searchSummary={searchSummary}
-            onGenerateReport={handleGenerateReport}
-            isGenerating={status === AppStatus.GENERATING_REPORT}
-          />
+          <div className="space-y-6">
+            
+            {/* View Toggle */}
+            <div className="flex justify-end mb-2">
+              <div className="bg-white p-1 rounded-xl shadow-sm border border-gray-200 flex gap-1">
+                <button 
+                  onClick={() => setViewType('grid')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${viewType === 'grid' ? 'bg-indigo-600 text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                >
+                  <LayoutGrid className="w-4 h-4" />
+                  Lista
+                </button>
+                <button 
+                  onClick={() => setViewType('map')}
+                  className={`flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-all ${viewType === 'map' ? 'bg-indigo-600 text-white' : 'text-gray-500 hover:bg-gray-100'}`}
+                >
+                  <MapPin className="w-4 h-4" />
+                  Mapa
+                </button>
+              </div>
+            </div>
+
+            {viewType === 'grid' ? (
+              <ResultsGrid 
+                locations={locations} 
+                searchSummary={searchSummary}
+                onGenerateReport={handleGenerateReport}
+                isGenerating={status === AppStatus.GENERATING_REPORT}
+              />
+            ) : (
+              <MapView locations={locations} />
+            )}
+          </div>
         )}
 
         {/* Report Area */}

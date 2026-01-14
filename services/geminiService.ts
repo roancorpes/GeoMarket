@@ -16,24 +16,27 @@ const getAiClient = () => {
 export const searchBusinessesOnMap = async (
   segment: string,
   city: string,
-  neighborhood: string
+  neighborhood?: string
 ): Promise<{ locations: BusinessLocation[]; rawText: string }> => {
   const ai = getAiClient();
 
   try {
-    // Prompt otimizado para quantidade e análise de densidade
-    // Habilitamos o Thinking para que o modelo planeje múltiplas chamadas ao Maps se necessário
+    const locationContext = neighborhood 
+      ? `in the neighborhood of ${neighborhood}, city of ${city}` 
+      : `across the entire city of ${city}`;
+
     const prompt = `
-      Perform a deep and exhaustive search for '${segment}' businesses in the neighborhood of ${neighborhood}, city of ${city}.
+      Perform a deep and exhaustive search for '${segment}' businesses ${locationContext}.
       
-      GOAL: Create a comprehensive database of ALL existing businesses (aim for 40-50+ locations if they exist).
+      GOAL: Create a comprehensive database of ALL existing businesses.
+      
+      IMPORTANT: For each business found, I need to know its geographical position if possible.
       
       STRATEGY:
-      1. First, analyze the request.
-      2. EXECUTE the Google Maps tool.
-      3. CRITICAL: The Maps tool often returns only 20 results. TO GET "ALL" ESTABLISHMENTS, YOU MUST CALL THE TOOL MULTIPLE TIMES if necessary (e.g., search for "${segment} in North ${neighborhood}", then "${segment} in South ${neighborhood}", or use specific keywords).
-      4. START your text response by explicitly stating the ESTIMATED TOTAL count (e.g., "Found approximately 45 locations...").
-      5. Ensure you capture the full name and address via the Google Maps tool grounding.
+      1. Use the Google Maps tool.
+      2. Call the tool multiple times to cover different areas of ${city}.
+      3. For each location, identify the title, full address, and the Maps URI.
+      4. If the grounding metadata allows, try to verify their coordinates.
     `;
 
     const response = await ai.models.generateContent({
@@ -41,7 +44,6 @@ export const searchBusinessesOnMap = async (
       contents: prompt,
       config: {
         tools: [{ googleMaps: {} }],
-        // Enable thinking to allow the model to plan multiple tool calls/searches
         thinkingConfig: { thinkingBudget: 4096 },
         maxOutputTokens: 8192, 
       },
@@ -49,35 +51,73 @@ export const searchBusinessesOnMap = async (
 
     const locations: BusinessLocation[] = [];
     
-    // Extract Grounding Chunks (The real map data)
+    // Extract Grounding Chunks
     const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
     
     if (chunks) {
       chunks.forEach((chunk: any) => {
+        let title = '';
+        let uri = '';
+        let sourceId = '';
+
         if (chunk.web?.uri && chunk.web?.title) {
-             // Sometimes maps data comes as 'web' type in grounding depending on the query
-             locations.push({
-                title: chunk.web.title,
-                uri: chunk.web.uri,
-                sourceId: "web-grounding"
-             });
+          title = chunk.web.title;
+          uri = chunk.web.uri;
+          sourceId = "web-grounding";
         } else if (chunk.maps) {
-             // Specific Maps structure
-             locations.push({
-                 title: chunk.maps.title,
-                 uri: chunk.maps.uri,
-                 sourceId: chunk.maps.sourceId
-             });
+          title = chunk.maps.title;
+          uri = chunk.maps.uri;
+          sourceId = chunk.maps.sourceId;
+        }
+
+        if (title && uri) {
+          // Attempt to extract lat/lng from URI if it looks like: ...!3d-23.55!4d-46.63...
+          let lat: number | undefined;
+          let lng: number | undefined;
+          
+          try {
+            const latMatch = uri.match(/!3d(-?\d+\.\d+)/);
+            const lngMatch = uri.match(/!4d(-?\d+\.\d+)/);
+            if (latMatch) lat = parseFloat(latMatch[1]);
+            if (lngMatch) lng = parseFloat(lngMatch[1]);
+          } catch (e) {}
+
+          locations.push({ title, uri, sourceId, latitude: lat, longitude: lng });
         }
       });
     }
 
-    // Remove duplicates based on URI or Title to ensure cleaner count
+    // If we have locations but NO coordinates, let's do a quick second pass to estimate them
+    // This makes the map actually work even if the URI parsing fails
+    const locationsWithoutCoords = locations.filter(l => !l.latitude);
+    if (locationsWithoutCoords.length > 0) {
+      const namesToGeocode = locationsWithoutCoords.slice(0, 15).map(l => l.title).join(", ");
+      const geocodePrompt = `For these businesses in ${city}: ${namesToGeocode}, provide their approximate latitude and longitude in JSON format. Use the format [{"title": "...", "lat": 0.0, "lng": 0.0}]. Return ONLY the JSON.`;
+      
+      try {
+        const geoResponse = await ai.models.generateContent({
+          model: "gemini-3-flash-preview",
+          contents: geocodePrompt,
+          config: { responseMimeType: "application/json" }
+        });
+        const geoData = JSON.parse(geoResponse.text || "[]");
+        geoData.forEach((geo: any) => {
+          const loc = locations.find(l => l.title === geo.title);
+          if (loc) {
+            loc.latitude = geo.lat;
+            loc.longitude = geo.lng;
+          }
+        });
+      } catch (e) {
+        console.warn("Geocoding pass failed", e);
+      }
+    }
+
     const uniqueLocations = Array.from(new Map(locations.map(item => [item.uri || item.title, item])).values());
 
     return {
       locations: uniqueLocations,
-      rawText: response.text || "Análise de quantidade não disponível.",
+      rawText: response.text || "Análise concluída.",
     };
 
   } catch (error) {
@@ -88,28 +128,18 @@ export const searchBusinessesOnMap = async (
 
 /**
  * Generates a structured report with Phone and Instagram using Gemini's knowledge base.
- * Note: Since we can't scrape Instagram, Gemini will use its training data or infer likely handles.
  */
 export const generateDetailedReport = async (
   locations: BusinessLocation[]
 ): Promise<BusinessReportItem[]> => {
   const ai = getAiClient();
-
-  // Limit batch size to prevent token overflow if list is huge
-  // If list is > 50, we might need to batch, but for now we send all
   const namesList = locations.map(l => l.title).join(", ");
   
   const prompt = `
     I have a list of businesses: ${namesList}.
-    
-    Please create a JSON report for these businesses.
-    For each business, provide:
-    1. "name": The exact name.
-    2. "phone": A likely phone number (formatted locally) if you know it, otherwise "Não disponível".
-    3. "instagram": A likely Instagram handle (e.g., @businessname) if you know it, otherwise "Não disponível".
-    4. "address": A short address summary.
-
-    Return PURE JSON in the specified schema.
+    Create a JSON report for these businesses.
+    Return: "name", "phone", "instagram" (handle with @), "address".
+    Return PURE JSON.
   `;
 
   try {
@@ -135,9 +165,7 @@ export const generateDetailedReport = async (
     });
 
     const jsonText = response.text || "[]";
-    const reportData = JSON.parse(jsonText) as BusinessReportItem[];
-    return reportData;
-
+    return JSON.parse(jsonText) as BusinessReportItem[];
   } catch (error) {
     console.error("Gemini Report Generation Error:", error);
     throw error;
